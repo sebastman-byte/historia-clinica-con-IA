@@ -1,0 +1,506 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Historia Clínica IA</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      padding: 20px;
+      max-width: 800px;
+      margin: 0 auto;
+      background: #fff;
+    }
+    
+    h1 {
+      font-size: 24px;
+      font-weight: 300;
+      margin-bottom: 30px;
+      color: #000;
+    }
+    
+    .input-group {
+      margin-bottom: 20px;
+    }
+    
+    input[type="text"] {
+      width: 100%;
+      padding: 12px;
+      font-size: 16px;
+      border: 2px solid #ddd;
+      transition: border-color 0.2s;
+    }
+    
+    input[type="text"]:focus {
+      outline: none;
+      border-color: #000;
+    }
+    
+    button {
+      padding: 15px 30px;
+      font-size: 16px;
+      border: 2px solid #000;
+      background: #fff;
+      cursor: pointer;
+      margin-right: 10px;
+      margin-bottom: 10px;
+      transition: all 0.2s;
+    }
+    
+    button:hover:not(:disabled) {
+      background: #000;
+      color: #fff;
+    }
+    
+    button:disabled {
+      opacity: 0.3;
+      cursor: not-allowed;
+    }
+    
+    button.primary {
+      background: #000;
+      color: #fff;
+    }
+    
+    button.primary:hover:not(:disabled) {
+      background: #333;
+    }
+    
+    .transcript-box, .result-box {
+      border: 1px solid #ddd;
+      padding: 15px;
+      min-height: 200px;
+      margin: 20px 0;
+      font-size: 14px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      background: #fafafa;
+    }
+    
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      background: #f0f0f0;
+      border-radius: 20px;
+      font-size: 14px;
+      margin-bottom: 15px;
+    }
+    
+    .recording-dot {
+      width: 8px;
+      height: 8px;
+      background: #ff0000;
+      border-radius: 50%;
+      animation: pulse 1.5s infinite;
+    }
+    
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+    
+    .hidden {
+      display: none;
+    }
+    
+    .section-title {
+      font-size: 12px;
+      text-transform: uppercase;
+      color: #666;
+      margin-bottom: 10px;
+      font-weight: 600;
+    }
+    
+    .cost-tracker {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #f0f0f0;
+      padding: 10px 15px;
+      border-radius: 5px;
+      font-size: 12px;
+      color: #666;
+    }
+  </style>
+</head>
+<body>
+  <h1>Historia Clínica IA</h1>
+  
+  <!-- Input Paciente -->
+  <div class="input-group">
+    <input 
+      type="text" 
+      id="patientName" 
+      placeholder="Nombre del paciente"
+      autocomplete="off"
+    >
+  </div>
+  
+  <!-- Botones principales -->
+  <div>
+    <button id="startBtn" class="primary">⬤ INICIAR CONSULTA</button>
+    <button id="stopBtn" disabled>⏹ DETENER</button>
+  </div>
+  
+  <!-- Status -->
+  <div id="statusBar" class="hidden"></div>
+  
+  <!-- Transcripción -->
+  <div class="section-title">Transcripción en tiempo real</div>
+  <div id="transcript" class="transcript-box">
+    Esperando inicio de grabación...
+  </div>
+  
+  <!-- Botón Generar -->
+  <button id="generateBtn" disabled>✨ GENERAR HISTORIA CLÍNICA</button>
+  
+  <!-- Resultado -->
+  <div id="resultSection" class="hidden">
+    <div class="section-title">Historia Clínica Generada</div>
+    <div id="result" class="result-box"></div>
+    
+    <button id="copyBtn">📋 COPIAR AL PORTAPAPELES</button>
+    <button id="newBtn">↻ NUEVA CONSULTA</button>
+  </div>
+  
+  <!-- Cost Tracker -->
+  <div class="cost-tracker">
+    <div id="costInfo">Costo estimado: $0.00</div>
+  </div>
+
+  <script>
+    // ============================================
+    // CONFIGURACIÓN
+    // ============================================
+    const CONFIG = {
+      BACKEND_URL: 'http://localhost:5000', // Cambiar a Railway después
+      OPENAI_MODEL: 'gpt-3.5-turbo',
+      COST_PER_CONSULTATION: 0.004
+    };
+    
+    // Estado global
+    let isRecording = false;
+    let recognition = null;
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let fullTranscript = '';
+    let consultationCount = parseInt(localStorage.getItem('consultationCount') || '0');
+    
+    // ============================================
+    // INICIALIZACIÓN
+    // ============================================
+    function init() {
+       //Verificar compatibilidad del navegador
+       if (!('webkitSpeechRecognition' in window)) {
+        alert('⚠️ Tu navegador no soporta Web Speech API.\n\nPor favor usa Google Chrome.');
+        return;
+      }
+      
+      initSpeechRecognition();
+      attachEventListeners();
+      updateCostDisplay();
+      
+      console.log('✅ Sistema inicializado correctamente');
+    }
+    
+    function attachEventListeners() {
+  //ENSAYO
+  console.log('Botón encontrado:', document.getElementById('startBtn'));   
+  // Botón INICIAR
+  document.getElementById('startBtn').addEventListener('click', handleStart);
+  
+  // Botón DETENER
+  document.getElementById('stopBtn').addEventListener('click', handleStop);
+  
+  // Botón GENERAR
+  document.getElementById('generateBtn').addEventListener('click', handleGenerate);
+  
+  // Botón COPIAR
+  document.getElementById('copyBtn').addEventListener('click', handleCopy);
+  
+  // Botón NUEVA CONSULTA
+  document.getElementById('newBtn').addEventListener('click', handleNew);
+  
+   document.getElementById('patientName').addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') {
+      handleStart();
+    }
+  });
+}
+
+async function handleStart() {
+  const patientName = document.getElementById('patientName').value.trim();
+  
+  if (!patientName) {
+    alert('⚠️ Por favor ingresa el nombre del paciente');
+    document.getElementById('patientName').focus();
+    return;
+  }
+  // Reset estado
+  fullTranscript = '';
+  audioChunks = [];
+  document.getElementById('transcript').textContent = 'Escuchando...';
+  document.getElementById('result').textContent = '';
+  
+  // Actualizar UI
+  document.getElementById('startBtn').disabled = true;
+  document.getElementById('stopBtn').disabled = false;
+  document.getElementById('patientName').disabled = true;
+  document.getElementById('resultSection').classList.add('hidden');
+
+   // Mostrar status
+  const statusBar = document.getElementById('statusBar');
+  statusBar.className = 'status';
+  statusBar.innerHTML = '<div class="recording-dot"></div> Grabando - ' + patientName;
+  
+  // Iniciar grabación
+  isRecording = true;
+  recognition.start();
+  await startAudioRecording();
+  
+  console.log('▶️ Consulta iniciada para:', patientName);
+}
+
+async function handleStop() {
+  console.log('⏹️ Deteniendo consulta...');
+  
+  // Detener reconocimiento de voz
+  isRecording = false;
+  recognition.stop();
+  
+  // Detener grabación de audio
+  const audioBlob = await stopAudioRecording();
+  
+  // Actualizar UI
+  document.getElementById('stopBtn').disabled = true;
+  document.getElementById('generateBtn').disabled = false;
+  
+  const statusBar = document.getElementById('statusBar');
+  statusBar.className = 'status';
+  statusBar.textContent = '✅ Grabación detenida - Listo para generar historia';
+  
+  // Guardar audio para Pyannote
+  window.recordedAudio = audioBlob;
+  
+  console.log('✅ Consulta detenida. Transcripción:', fullTranscript.length, 'caracteres');
+}
+
+async function handleGenerate() {
+  const patientName = document.getElementById('patientName').value.trim();
+  const resultDiv = document.getElementById('result');
+  
+  // Mostrar loading
+  resultDiv.textContent = '⚙️ Procesando con IA...\n\nEsto tomará 15-30 segundos...';
+  document.getElementById('resultSection').classList.remove('hidden');
+  document.getElementById('generateBtn').disabled = true;
+  
+  try {
+    // Enviar a backend
+    const formData = new FormData();
+    formData.append('audio', window.recordedAudio);
+    formData.append('transcript', fullTranscript);
+    formData.append('patient', patientName);
+    
+    console.log('📤 Enviando a backend...');
+    
+    const response = await fetch(CONFIG.BACKEND_URL + '/process', {
+      method: 'POST',
+      body: formData
+    });
+    
+    if (!response.ok) {
+      throw new Error('Error del servidor: ' + response.status);
+    }
+    
+    const data = await response.json();
+    
+    // Mostrar resultado
+    resultDiv.textContent = data.clinicalHistory;
+    document.getElementById('copyBtn').disabled = false;
+    
+    // Actualizar contador de costos
+    consultationCount++;
+    localStorage.setItem('consultationCount', consultationCount);
+    updateCostDisplay();
+    
+    console.log('✅ Historia clínica generada');
+    
+  } catch (error) {
+    console.error('❌ Error al generar historia:', error);
+    resultDiv.textContent = '❌ Error al generar historia clínica.\n\n' + 
+                           'Verifica que el backend esté corriendo.\n\n' +
+                           'Error: ' + error.message;
+  }
+}
+
+function handleCopy() {
+  const text = document.getElementById('result').textContent;
+  
+  navigator.clipboard.writeText(text).then(() => {
+    // Feedback visual
+    const btn = document.getElementById('copyBtn');
+    const originalText = btn.textContent;
+    btn.textContent = '✅ COPIADO';
+    
+    setTimeout(() => {
+      btn.textContent = originalText;
+    }, 2000);
+    
+    console.log('📋 Texto copiado al portapapeles');
+  }).catch(err => {
+    console.error('❌ Error al copiar:', err);
+    alert('No se pudo copiar. Intenta copiar manualmente.');
+  });
+}
+
+function handleNew() {
+  // Confirmar
+  if (fullTranscript && !confirm('¿Iniciar nueva consulta? Se perderá la transcripción actual.')) {
+    return;
+  }
+  
+  // Reset completo
+  location.reload();
+}
+
+function updateCostDisplay() {
+  const totalCost = (consultationCount * CONFIG.COST_PER_CONSULTATION).toFixed(2);
+  document.getElementById('costInfo').textContent = 
+    `Consultas: ${consultationCount} | Costo estimado: $${totalCost}`;
+}
+  // Continúa...
+    function initSpeechRecognition() {
+  recognition = new webkitSpeechRecognition();
+  recognition.lang = 'es-CO'; // Español Colombia
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.maxAlternatives = 1;
+  
+  let finalTranscript = '';
+  let interimTranscript = '';
+  
+  recognition.onstart = () => {
+    console.log('🎤 Web Speech API iniciado');
+  };
+  
+  recognition.onresult = (event) => {
+    interimTranscript = '';
+    
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const transcript = event.results[i][0].transcript;
+      
+      if (event.results[i].isFinal) {
+        finalTranscript += transcript + ' ';
+      } else {
+        interimTranscript += transcript;
+      }
+    }
+    
+    fullTranscript = finalTranscript;
+    
+    // Actualizar UI
+    const transcriptDiv = document.getElementById('transcript');
+    transcriptDiv.textContent = finalTranscript + interimTranscript;
+    
+    // Auto-scroll
+    transcriptDiv.scrollTop = transcriptDiv.scrollHeight;
+  };
+  
+  recognition.onerror = (event) => {
+    console.error('❌ Error Speech API:', event.error);
+    
+    if (event.error === 'no-speech') {
+      console.log('⚠️ No se detectó voz, reiniciando...');
+      if (isRecording) {
+        setTimeout(() => recognition.start(), 100);
+      }
+    } else if (event.error === 'network') {
+      alert('⚠️ Error de red. Verifica tu conexión a internet.');
+    }
+  };
+  
+  recognition.onend = () => {
+    console.log('🔄 Recognition ended, reiniciando...');
+    // Auto-reiniciar cada ~60 segundos (limitación de Chrome)
+    if (isRecording) {
+      setTimeout(() => recognition.start(), 100);
+    }
+  };
+}
+// ============================================
+// GRABACIÓN DE AUDIO (para Pyannote)
+// ============================================
+async function startAudioRecording() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ 
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        sampleRate: 16000 // 16kHz es suficiente para voz
+      } 
+    });
+    
+    mediaRecorder = new MediaRecorder(stream, {
+      mimeType: 'audio/webm;codecs=opus'
+    });
+    
+    audioChunks = [];
+    
+    mediaRecorder.ondataavailable = (event) => {
+      if (event.data.size > 0) {
+        audioChunks.push(event.data);
+      }
+    };
+    
+    mediaRecorder.start();
+    console.log('🎙️ Grabación de audio iniciada');
+    
+  } catch (error) {
+    console.error('❌ Error al acceder al micrófono:', error);
+    alert('No se pudo acceder al micrófono. Verifica los permisos.');
+  }
+}
+
+function stopAudioRecording() {
+  return new Promise((resolve) => {
+    if (!mediaRecorder) {
+      resolve(null);
+      return;
+    }
+    
+    mediaRecorder.onstop = () => {
+      const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+      console.log('✅ Audio grabado:', audioBlob.size, 'bytes');
+      
+      // Detener todos los tracks
+      mediaRecorder.stream.getTracks().forEach(track => track.stop());
+      
+      resolve(audioBlob);
+    };
+    
+    mediaRecorder.stop();
+  });
+}
+// EJECUTAR AL CARGAR LA PÁGINA
+// ============================================
+// Esperar a que el DOM esté listo
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  // DOM ya está listo
+  init();
+}
+</script>
+</body>
+</html>
